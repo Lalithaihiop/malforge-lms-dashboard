@@ -2,7 +2,7 @@ import { createContext, useContext, useState, useEffect, useCallback } from 'rea
 
 const AuthContext = createContext(null);
 
-// HIGH-09 — Simplified: /api always works (Vite proxy in dev, Express static in prod)
+// Vite and Vercel proxy /api to keep session cookies on the client origin.
 const API = '/api';
 
 export function AuthProvider({ children }) {
@@ -61,6 +61,9 @@ export function AuthProvider({ children }) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),
     });
+    if (!res.headers.get('content-type')?.includes('application/json')) {
+      throw new Error('Sign-in service unavailable (HTTP ' + res.status + '). Please try again later.');
+    }
     const data = await res.json();
     if (!res.ok) throw new Error(data.message || 'Login failed');
 

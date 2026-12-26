@@ -1,6 +1,6 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
-const { MongoStore } = require('rate-limit-mongo');
+const MongoStore = require('rate-limit-mongo');
 const { body, param } = require('express-validator');
 const { auth, isAdmin } = require('../middleware/auth');
 const quizController = require('../controllers/quizController');
