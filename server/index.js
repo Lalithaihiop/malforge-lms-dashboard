@@ -28,6 +28,8 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 const NODE_ENV = process.env.NODE_ENV || 'development';
 const isProd = NODE_ENV === 'production';
+const onVercel = process.env.VERCEL === '1';
+let server;
 
 // ═══════════════════════════════════════════════════════════
 // CRITICAL-01 — PRODUCTION STARTUP GUARDS
@@ -111,7 +113,7 @@ app.use(
 
 // CORS — tight in production, open in dev
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
-  ? process.env.ALLOWED_ORIGINS.split(',').map((s) => s.trim())
+  ? process.env.ALLOWED_ORIGINS.split(',').map((s) => s.trim().replace(/\/+$/, ''))
   : [`http://localhost:${PORT}`, 'http://localhost:3000'];
 
 app.use(
@@ -131,6 +133,23 @@ app.use(
 
 // ── HIGH-10 — RATE LIMITING WITH SHARED STORE ──────────────
 // Uses MongoDB-backed store so limits are shared across PM2 cluster workers.
+
+if (onVercel) {
+  let connecting;
+  app.use('/api', async (_req, res, next) => {
+    try {
+      if (mongoose.connection.readyState !== 1) {
+        connecting ??= mongoose.connect(process.env.MONGO_URI, MONGO_OPTIONS)
+          .finally(() => { connecting = undefined; });
+        await connecting;
+      }
+    } catch (err) {
+      logger.error({ name: err.name }, 'MongoDB connection failed');
+      return res.status(503).json({ message: 'Database unavailable. Please retry shortly.' });
+    }
+    next();
+  });
+}
 
 const rateLimitStore = isProd
   ? new MongoStore({
@@ -245,7 +264,7 @@ app.get('/api/health', (_req, res) => {
 // SERVE FRONTEND IN PRODUCTION
 // ═══════════════════════════════════════════════════════════
 
-if (isProd) {
+if (isProd && !onVercel) {
   const clientDist = path.join(__dirname, '..', 'client', 'dist');
   app.use(express.static(clientDist));
 
@@ -286,49 +305,53 @@ mongoose.set('strictQuery', true);
 
 const { syncExistingUsersProfiles } = require('./utils/profileProvisioning');
 
-mongoose
-  .connect(process.env.MONGO_URI, MONGO_OPTIONS)
-  .then(async () => {
-    logger.info(`✅ MongoDB connected [${NODE_ENV}]`);
-    await syncExistingUsersProfiles();
-    const { ensureAllModuleQuizzes } = require('./utils/quizSeeder');
-    await ensureAllModuleQuizzes();
-    server = app.listen(PORT, () =>
-      logger.info(`🚀 Server running on http://localhost:${PORT} [${NODE_ENV}]`)
-    );
-    if (process.env.REPO_VIDEO_STORAGE === 'oci') server.requestTimeout = 2 * 60 * 60 * 1000;
-  })
-  .catch((err) => {
-    logger.fatal({ err: err.message }, '❌ MongoDB connection failed');
-    process.exit(1);
+module.exports = app;
+
+if (!onVercel) {
+  mongoose
+    .connect(process.env.MONGO_URI, MONGO_OPTIONS)
+    .then(async () => {
+      logger.info(`✅ MongoDB connected [${NODE_ENV}]`);
+      await syncExistingUsersProfiles();
+      const { ensureAllModuleQuizzes } = require('./utils/quizSeeder');
+      await ensureAllModuleQuizzes();
+      server = app.listen(PORT, () =>
+        logger.info(`🚀 Server running on http://localhost:${PORT} [${NODE_ENV}]`)
+      );
+      if (process.env.REPO_VIDEO_STORAGE === 'oci') server.requestTimeout = 2 * 60 * 60 * 1000;
+    })
+    .catch((err) => {
+      logger.fatal({ err: err.message }, '❌ MongoDB connection failed');
+      process.exit(1);
+    });
+
+  // ═══════════════════════════════════════════════════════════
+  // GRACEFUL SHUTDOWN
+  // ═══════════════════════════════════════════════════════════
+
+  const shutdown = async (signal) => {
+    logger.info(`⚡ ${signal} received — shutting down gracefully…`);
+    if (server) {
+      server.close(() => {
+        logger.info('🔄 HTTP server closed');
+      });
+    }
+    await mongoose.connection.close();
+    logger.info('🔄 MongoDB connection closed');
+    process.exit(0);
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+
+  // Catch unhandled errors so the process doesn't crash silently
+  process.on('unhandledRejection', (err) => {
+    logger.fatal({ err }, 'UNHANDLED REJECTION');
+    if (server) server.close(() => process.exit(1));
   });
 
-// ═══════════════════════════════════════════════════════════
-// GRACEFUL SHUTDOWN
-// ═══════════════════════════════════════════════════════════
-
-const shutdown = async (signal) => {
-  logger.info(`⚡ ${signal} received — shutting down gracefully…`);
-  if (server) {
-    server.close(() => {
-      logger.info('🔄 HTTP server closed');
-    });
-  }
-  await mongoose.connection.close();
-  logger.info('🔄 MongoDB connection closed');
-  process.exit(0);
-};
-
-process.on('SIGTERM', () => shutdown('SIGTERM'));
-process.on('SIGINT', () => shutdown('SIGINT'));
-
-// Catch unhandled errors so the process doesn't crash silently
-process.on('unhandledRejection', (err) => {
-  logger.fatal({ err }, 'UNHANDLED REJECTION');
-  if (server) server.close(() => process.exit(1));
-});
-
-process.on('uncaughtException', (err) => {
-  logger.fatal({ err }, 'UNCAUGHT EXCEPTION');
-  if (server) server.close(() => process.exit(1));
-});
+  process.on('uncaughtException', (err) => {
+    logger.fatal({ err }, 'UNCAUGHT EXCEPTION');
+    if (server) server.close(() => process.exit(1));
+  });
+}
