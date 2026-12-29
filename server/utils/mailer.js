@@ -23,6 +23,9 @@ async function initMailer() {
       },
     });
     logger.info('📧 Mailer initialized with SMTP configuration.');
+  } else if (process.env.NODE_ENV === 'production') {
+    // Never send production reset links through a test account.
+    throw new Error('Email delivery is disabled until SMTP is configured.');
   } else {
     // Development / Fallback using Ethereal or Mock
     try {

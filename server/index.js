@@ -55,11 +55,8 @@ if (isProd) {
     process.exit(1);
   }
 
-  // AUDIT FIX-6: Prevent silent fallback to Ethereal (public test email service)
-  // in production. Without SMTP config, reset tokens would be routed to a third-party server.
   if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
-    logger.fatal('FATAL: SMTP_HOST, SMTP_USER, and SMTP_PASS must be configured in production for secure email delivery.');
-    process.exit(1);
+    logger.warn('SMTP is incomplete. Email delivery is disabled.');
   }
 
   if (!process.env.MFA_SECRET_KEY) {
