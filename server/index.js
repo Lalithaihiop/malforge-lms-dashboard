@@ -141,7 +141,19 @@ if (onVercel) {
         await connecting;
       }
     } catch (err) {
-      logger.error({ name: err.name }, 'MongoDB connection failed');
+      // Driver messages can include connection details. Record only failure codes.
+      const failures = [];
+      for (const node of err.reason?.servers?.values?.() ?? []) {
+        const failure = node.error;
+        failures.push({
+          state: node.type,
+          name: failure?.name,
+          code: failure?.code,
+          cause: failure?.cause?.code,
+          tlsAlert: failure?.cause?.reason?.match(/alert number \d+/i)?.[0],
+        });
+      }
+      logger.error({ name: err.name, code: err.code, failures }, 'MongoDB connection failed');
       return res.status(503).json({ message: 'Database unavailable. Please retry shortly.' });
     }
     next();
