@@ -1,6 +1,6 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
-const MongoStore = require('rate-limit-mongo');
+const MongoStore = require('../utils/MongoRateStore');
 const { body, param, query } = require('express-validator');
 const { auth, isAdmin } = require('../middleware/auth');
 const authController = require('../controllers/authController');
@@ -12,7 +12,6 @@ const isProd = process.env.NODE_ENV === 'production';
 const buildStore = (collection, ttlMs) =>
   isProd
     ? new MongoStore({
-      uri: process.env.MONGO_URI,
       collectionName: collection,
       expireTimeMs: ttlMs,
     })

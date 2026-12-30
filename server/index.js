@@ -4,7 +4,7 @@ const mongoose = require('mongoose');
 const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
-const MongoStore = require('rate-limit-mongo');
+const MongoStore = require('./utils/MongoRateStore');
 const mongoSanitize = require('express-mongo-sanitize');
 const hpp = require('hpp');
 const compression = require('compression');
@@ -162,7 +162,6 @@ if (onVercel) {
 
 const rateLimitStore = isProd
   ? new MongoStore({
-    uri: process.env.MONGO_URI,
     collectionName: 'rateLimits',
     expireTimeMs: 15 * 60 * 1000,
   })
@@ -188,7 +187,6 @@ const authLimiter = rateLimit({
   legacyHeaders: false,
   store: isProd
     ? new MongoStore({
-      uri: process.env.MONGO_URI,
       collectionName: 'rateLimitsAuth',
       expireTimeMs: 15 * 60 * 1000,
     })
